@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<ades version="2017">
+    <obsBlock>
+        <obsContext>
+            <observatory>
+                <mpcCode>568</mpcCode>
+            </observatory>
+            <submitter>
+                <name>E. L. Gomez</name>
+                <institution>LCO, 6740 Cortona Drive Suite 102, Goleta, CA 93117</institution>
+            </submitter>
+            <observers>
+                <name>E. L. Gomez</name>
+                <name>T. Lister</name>
+                <name>J. Chatelain</name>
+                <name>S. Greenstreet</name>
+            </observers>
+            <measurers>
+                <name>E. L. Gomez</name>
+            </measurers>
+            <telescope>
+                <design>reflector</design>
+                <aperture>2.2</aperture>
+                <detector>CCD</detector>
+            </telescope>
+
+        </obsContext>
+        <obsData>
+            <optical>
+                <permID>1234567</permID>
+                <provID>2018 AA1234</provID>
+                <mode>CCD</mode>
+                <stn>568a</stn>
+                <prog>31</prog>
+                <obsTime>2016-08-29T12:32:34.12Z</obsTime>
+                <ra>215.6560501</ra>
+                <dec>-13.5478723</dec>
+                <rmsRA>0.015</rmsRA>
+                <rmsDec>0.013</rmsDec>
+                <rmsCorr>-0.215</rmsCorr>
+                <astCat>2MASS</astCat>
+                <mag>21.91</mag>
+                <rmsMag>0.25</rmsMag>
+                <band>w</band>
+                <photCat>PPMXL</photCat>
+                <photAp>13.3</photAp>
+                <logSNR>0.78</logSNR>
+                <seeing>0.8</seeing>
+                <exp>1200</exp>
+                <notes>klmnp</notes>
+                <remarks>High winds affected tracking</remarks>
+            </optical>
+        </obsData>
+    </obsBlock>
+</ades>

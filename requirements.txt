@@ -1,0 +1,5 @@
+numpy
+astropy
+fits2image
+fits_align
+loguru

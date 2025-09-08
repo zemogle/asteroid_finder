@@ -1,8 +1,7 @@
 from pathlib import Path
 
 from utils import download_catalogues, plot_candidates, find_asteroids, detect_candidates, plot_segments, \
-    identify_clusters, analyse_clusters, output_coords, analyse_segments, make_gif, plot_lines, extract_catalogues, \
-    filter_by_limits, filter_movers
+    identify_clusters, analyse_clusters, output_coords, analyse_segments, make_gif, plot_lines
 
 from loguru import logger
 
@@ -32,7 +31,7 @@ class Detection():
             logger.info("No moving objects found")
 
     def find_movers(self, plot=False):
-        self.candidates, self.maxvals = detect_candidates(self.catfiles, TRAVEL_MIN=5, SNR_MIN=5,FLUX_MAX=5000000)
+        self.candidates, self.maxvals = detect_candidates(self.catfiles, TRAVEL_MIN=2, SNR_MIN=5)
         if plot:
             plot_candidates(self.candidates, self.in_dir)
         self.segments = find_asteroids(self.candidates)
@@ -65,8 +64,4 @@ class Detection():
     def make_gif(self, frames, filename):
         logger.info("Making animation for moving objects")
         make_gif(frames, filename, self.in_dir)
-
-    def debug_tmp(self):
-        catalogues, self.maxvals = extract_catalogues(catfiles, xmax, ymax)
-        filter_by_limits(catalogues, TRAVEL_MIN=5, SNR_MIN=5)
 

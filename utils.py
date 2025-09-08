@@ -54,12 +54,6 @@ def detect_candidates(catfiles,
     @type ymax: int
     '''
 
-    catalogues, maxvals = extract_catalogues(catfiles, xmax, ymax)
-    catalogues = filter_movers(catalogues, FWHM_COEFFICIENT, FWHM_MIN, FLUX_MAX, FLAG_MAX, ELONGATION_MAX, SNR_MIN, TRAVEL_MIN)
-    return catalogues, maxvals 
-
-def extract_catalogues(catfiles, xmax, ymax):
-
     # Transform the x,y coords in the catalog files
     identifications = make_transforms(catfiles[0], catfiles[1:])
     catalogues = []
@@ -88,49 +82,50 @@ def extract_catalogues(catfiles, xmax, ymax):
                 (x,y) = np.transpose(newcoords)
                 data.update({'x':x, 'y':y})
             catalogues.append(data)
-    return catalogues, maxvals
 
-def filter_by_limits(catalog, FWHM_MAX, FWHM_MIN, FLUX_MAX, FLAG_MAX, ELONGATION_MAX, SNR_MIN, COLUMNS):
-    catalog = catalog[
-        (catalog.flag <= FLAG_MAX) &
-        (catalog.fwhm <= FWHM_MAX) &
-        (catalog.fwhm >= FWHM_MIN) &
-        (catalog.flux <= FLUX_MAX) &
-        (catalog.flux > catalog.background) &
-        (catalog.flux / catalog.fluxerr > SNR_MIN) &
-        (catalog.ellipticity <= ELONGATION_MAX)]
-    catalog = catalog[COLUMNS[:9]].reset_index(drop=True)
-    return catalog
-
-def filter_movers(catalogues, FWHM_COEFFICIENT, FWHM_MIN, FLUX_MAX, FLAG_MAX, ELONGATION_MAX, SNR_MIN, TRAVEL_MIN):
     masterF = pd.concat(catalogues, ignore_index=True)
     COLUMNS = ['flag', 'x', 'y', 'flux', 'background', 'ra','dec','file', 'date' , 'fwhm', 'ellipticity',
-            'fluxerr']
+               'fluxerr']
 
     FWHM_MAX = np.mean(masterF.fwhm) * FWHM_COEFFICIENT
-    logger.debug(f"FWHM_MAX: {FWHM_MAX}")
-
     # masterF = pd.DataFrame.from_records(masterF, columns=COLUMNS)
-    masterF = filter_by_limits(masterF, FWHM_MAX, FWHM_MIN, FLUX_MAX, FLAG_MAX, ELONGATION_MAX, SNR_MIN, COLUMNS)
+    masterF = masterF[
+        (masterF.flag <= FLAG_MAX) &
+        (masterF.fwhm <= FWHM_MAX) &
+        (masterF.fwhm >= FWHM_MIN) &
+        (masterF.flux <= FLUX_MAX) &
+        (masterF.flux > masterF.background) &
+        (masterF.flux / masterF.fluxerr > SNR_MIN) &
+        (masterF.ellipticity <= ELONGATION_MAX)]
+    masterF = masterF[COLUMNS[:9]].reset_index(drop=True)
     candidate_list = []
 
     for catalogF in catalogues:
-        catalogF = filter_by_limits(catalogF, FWHM_MAX, FWHM_MIN, FLUX_MAX, FLAG_MAX, ELONGATION_MAX, SNR_MIN, COLUMNS)
-        candidates = []
-        for i in catalogF.index:
-            travel = masterF[(masterF.x - catalogF.x[i])**2 +
-                        (masterF.y - catalogF.y[i])**2 <=
-                        TRAVEL_MIN ** 2]
-            if len(travel) < 2:
-                id = catalogF.index.get_loc(i)
-                candidates.append(catalogF.iloc[id])
-        candidates = pd.DataFrame.from_records(candidates)
-        # only add candidate list is there are some left
-        logger.debug(f"Found {len(candidates)} candidates in {catalogF.iloc[id]['file']}")
-        candidate_list.append(catalogF.iloc[id])
-    logger.debug(f"Found {len(candidate_list)} candidates in total")
 
-    return candidate_list
+        catalogF = catalogF[
+            (catalogF.flag <= FLAG_MAX) &
+            (catalogF.fwhm <= FWHM_MAX) &
+            (catalogF.fwhm >= FWHM_MIN) &
+            (catalogF.flux <= FLUX_MAX) &
+            (catalogF.flux > catalogF.background) &
+            (catalogF.flux / catalogF.fluxerr > SNR_MIN) &
+            (catalogF.ellipticity <= ELONGATION_MAX)]
+
+        catalogF = catalogF[COLUMNS[:9]].reset_index(drop=True)
+
+        candidates = []
+        for i in range(len(catalogF.x)):
+            travel = masterF[(masterF.x - catalogF.x[i])**2 +
+                           (masterF.y - catalogF.y[i])**2 <=
+                           TRAVEL_MIN ** 2]
+            if len(travel) < 2:
+                candidates.append(catalogF.iloc[i])
+        candidates = pd.DataFrame.from_records(candidates)
+        if not candidates.empty:
+            # only add candidate list is there are some left
+            candidate_list.append(candidates)
+
+    return candidate_list, maxvals
 
 def calculate_speed(start, end):
     # Calculate the speed of an object in arcseconds per second
@@ -226,7 +221,7 @@ def make_gif(segments, filename='mover.gif', in_dir=''):
 def plot_candidates(candidates, in_dir=''):
     fig, ax = plt.subplots()
     for c in candidates:
-        ax.scatter(c.x, c.y, marker='.')
+        ax.scatter(c.x, c.y, marker='.', label=c.file[0])
 
     ax.set_title('Sources after co-location subtraction')
     ax.legend(bbox_to_anchor=(1.04, 1), loc="upper left")

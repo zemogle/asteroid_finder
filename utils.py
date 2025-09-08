@@ -56,10 +56,41 @@ def detect_candidates(catfiles,
 
     # Transform the x,y coords in the catalog files
     identifications = make_transforms(catfiles[0], catfiles[1:])
+    catalogues, maxvals = align_sources(catfiles, identifications, xmax=0, ymax=0)
+
+    masterF = pd.concat(catalogues, ignore_index=True)
+
+    FWHM_MAX = np.mean(masterF.fwhm) * FWHM_COEFFICIENT
+    # masterF = pd.DataFrame.from_records(masterF, columns=COLUMNS)
+    masterF = filter_candidates(masterF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
+    candidate_list = []
+
+    for catalogF in catalogues:
+
+        catalogF = filter_candidates(catalogF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
+
+        candidates = []
+        for i in range(len(catalogF.x)):
+            travel = masterF[(masterF.x - catalogF.x[i])**2 +
+                           (masterF.y - catalogF.y[i])**2 <=
+                           TRAVEL_MIN ** 2]
+            if len(travel) < 2:
+                candidates.append(catalogF.iloc[i])
+        candidates = pd.DataFrame.from_records(candidates)
+        if not candidates.empty:
+            # only add candidate list is there are some left
+            candidate_list.append(candidates)
+
+    return candidate_list, maxvals
+
+def align_sources(catfiles, identifications, xmax=0, ymax=0):
     catalogues = []
     for i, catfile in enumerate(catfiles):
         with fits.open(catfile) as hdul:
             data = pd.DataFrame.from_records(hdul['CAT'].data)
+            data_qa = data[np.isnan(data['fwhm'])].count()
+            if data_qa['fwhm'] == 0 and (data_qa['fwhm'] != data_qa['x']):
+                logger.warning(f'Some FWHM data in {catfile} in NaN')
             if not {'x','y'}.issubset(data.columns):
                 logger.debug(f'No sources in {catfile}')
                 continue
@@ -82,50 +113,22 @@ def detect_candidates(catfiles,
                 (x,y) = np.transpose(newcoords)
                 data.update({'x':x, 'y':y})
             catalogues.append(data)
+    return catalogues, maxvals
 
-    masterF = pd.concat(catalogues, ignore_index=True)
+def filter_candidates(catalog, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX):
     COLUMNS = ['flag', 'x', 'y', 'flux', 'background', 'ra','dec','file', 'date' , 'fwhm', 'ellipticity',
                'fluxerr']
+    catalog = catalog[
+        (catalog.flag <= FLAG_MAX) &
+        (catalog.fwhm <= FWHM_MAX) &
+        (catalog.fwhm >= FWHM_MIN) &
+        (catalog.flux <= FLUX_MAX) &
+        (catalog.flux > catalog.background) &
+        (catalog.flux / catalog.fluxerr > SNR_MIN) &
+        (catalog.ellipticity <= ELONGATION_MAX)]
 
-    FWHM_MAX = np.mean(masterF.fwhm) * FWHM_COEFFICIENT
-    # masterF = pd.DataFrame.from_records(masterF, columns=COLUMNS)
-    masterF = masterF[
-        (masterF.flag <= FLAG_MAX) &
-        (masterF.fwhm <= FWHM_MAX) &
-        (masterF.fwhm >= FWHM_MIN) &
-        (masterF.flux <= FLUX_MAX) &
-        (masterF.flux > masterF.background) &
-        (masterF.flux / masterF.fluxerr > SNR_MIN) &
-        (masterF.ellipticity <= ELONGATION_MAX)]
-    masterF = masterF[COLUMNS[:9]].reset_index(drop=True)
-    candidate_list = []
-
-    for catalogF in catalogues:
-
-        catalogF = catalogF[
-            (catalogF.flag <= FLAG_MAX) &
-            (catalogF.fwhm <= FWHM_MAX) &
-            (catalogF.fwhm >= FWHM_MIN) &
-            (catalogF.flux <= FLUX_MAX) &
-            (catalogF.flux > catalogF.background) &
-            (catalogF.flux / catalogF.fluxerr > SNR_MIN) &
-            (catalogF.ellipticity <= ELONGATION_MAX)]
-
-        catalogF = catalogF[COLUMNS[:9]].reset_index(drop=True)
-
-        candidates = []
-        for i in range(len(catalogF.x)):
-            travel = masterF[(masterF.x - catalogF.x[i])**2 +
-                           (masterF.y - catalogF.y[i])**2 <=
-                           TRAVEL_MIN ** 2]
-            if len(travel) < 2:
-                candidates.append(catalogF.iloc[i])
-        candidates = pd.DataFrame.from_records(candidates)
-        if not candidates.empty:
-            # only add candidate list is there are some left
-            candidate_list.append(candidates)
-
-    return candidate_list, maxvals
+    catalog = catalog[COLUMNS[:9]].reset_index(drop=True)
+    return catalog
 
 def calculate_speed(start, end):
     # Calculate the speed of an object in arcseconds per second

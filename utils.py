@@ -19,6 +19,32 @@ from tabulate import tabulate
 
 from loguru import logger
 
+valid_site_codes = { 'ELP-DOMA-1M0A' : 'V37',
+                     'ELP-DOMB-1M0A' : 'V39',
+                     'LSC-DOMA-1M0A' : 'W85',
+                     'LSC-DOMB-1M0A' : 'W86',
+                     'LSC-DOMC-1M0A' : 'W87',
+                     'CPT-DOMA-1M0A' : 'K91',
+                     'CPT-DOMB-1M0A' : 'K92',
+                     'CPT-DOMC-1M0A' : 'K93',
+                     'COJ-DOMA-1M0A' : 'Q63',
+                     'COJ-DOMB-1M0A' : 'Q64',
+                     'OGG-CLMA-2M0A' : 'F65',
+                     'COJ-CLMA-2M0A' : 'E10',
+                     'TFN-DOMA-1M0A' : 'Z31',
+                     'TFN-DOMB-1M0A' : 'Z24',
+                     'TFN-AQWA-0M4A' : 'Z21',
+                     'TFN-AQWA-0M4B' : 'Z17',
+                     'COJ-CLMA-0M4A' : 'Q58',
+                     'COJ-CLMA-0M4B' : 'Q59',
+                     'OGG-CLMA-0M4B' : 'T04',
+                     'OGG-CLMA-0M4C' : 'T03',
+                     'LSC-AQWA-0M4A' : 'W89',
+                     'LSC-AQWB-0M4A' : 'W79',
+                     'ELP-AQWA-0M4A' : 'V38',
+                     'CPT-AQWA-0M4A' : 'L09',
+                     'SQA-DOMA-0M8A' : 'G51'}
+
 
 def detect_candidates(catfiles,
                       FWHM_MIN=1,
@@ -58,24 +84,25 @@ def detect_candidates(catfiles,
     identifications = make_transforms(catfiles[0], catfiles[1:])
     catalogues, maxvals = align_sources(catfiles, identifications, xmax=0, ymax=0)
 
-    masterF = pd.concat(catalogues, ignore_index=True)
+    # Create a complete data frame with all sources in
+    completeDF = pd.concat(catalogues, ignore_index=True)
 
-    FWHM_MAX = np.mean(masterF.fwhm) * FWHM_COEFFICIENT
-    # masterF = pd.DataFrame.from_records(masterF, columns=COLUMNS)
-    masterF = filter_candidates(masterF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
+    FWHM_MAX = np.mean(completeDF.fwhm) * FWHM_COEFFICIENT
+    # completeDF = pd.DataFrame.from_records(completeDF, columns=COLUMNS)
+    completeDF = filter_candidates(completeDF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
     candidate_list = []
 
-    for catalogF in catalogues:
+    for catalogDF in catalogues:
 
-        catalogF = filter_candidates(catalogF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
+        catalogDF = filter_candidates(catalogDF, FLAG_MAX, FWHM_MAX, FWHM_MIN, FLUX_MAX, SNR_MIN, ELONGATION_MAX)
 
         candidates = []
-        for i in range(len(catalogF.x)):
-            travel = masterF[(masterF.x - catalogF.x[i])**2 +
-                           (masterF.y - catalogF.y[i])**2 <=
+        for i in range(len(catalogDF.x)):
+            travel = completeDF[(completeDF.x - catalogDF.x[i])**2 +
+                           (completeDF.y - catalogDF.y[i])**2 <=
                            TRAVEL_MIN ** 2]
             if len(travel) < 2:
-                candidates.append(catalogF.iloc[i])
+                candidates.append(catalogDF.iloc[i])
         candidates = pd.DataFrame.from_records(candidates)
         if not candidates.empty:
             # only add candidate list is there are some left
@@ -83,10 +110,21 @@ def detect_candidates(catfiles,
 
     return candidate_list, maxvals
 
+def calculate_obs_midpoint(header):
+    # Calculate midpoint of observation
+    startDate = datetime.strptime(header['BLKSDATE'],"%Y-%m-%dT%H:%M:%S")
+    duration = datetime.strptime(header['BLKEDATE'],"%Y-%m-%dT%H:%M:%S") - startDate
+    obsTime = startDate + duration/2
+    obsTime = obsTime.strftime("%Y-%m-%dT%H:%M:%S")
+    return obsTime
+
 def align_sources(catfiles, identifications, xmax=0, ymax=0):
+    # Use the alignment matrix to reproject the source x,ycoordinates but not the image data
     catalogues = []
     for i, catfile in enumerate(catfiles):
         with fits.open(catfile) as hdul:
+            hdr = hdul['SCI'].header
+
             data = pd.DataFrame.from_records(hdul['CAT'].data)
             data_qa = data[np.isnan(data['fwhm'])].count()
             if data_qa['fwhm'] == 0 and (data_qa['fwhm'] != data_qa['x']):
@@ -96,15 +134,21 @@ def align_sources(catfiles, identifications, xmax=0, ymax=0):
                 continue
             if not {'ra','dec'}.issubset(data.columns):
                 logger.debug(f'No RA/DEC in {catfile}')
-                ra, dec = lookup_coords(hdul['SCI'].header,data['x'],data['y'])
+                ra, dec = lookup_coords(hdr, data['x'], data['y'])
                 data['ra'] = ra
                 data['dec'] = dec
                 logger.debug('Added RA/DEC to catalogue')
             data['file'] = catfile
-            data['date'] = datetime.strptime(hdul['sci'].header['DATE-OBS'],'%Y-%m-%dT%H:%M:%S.%f')
-            hdr = hdul['sci'].header
+            # Store date and calculate midpoint of observation
+            data['date'] = datetime.strptime(hdr['DATE-OBS'], '%Y-%m-%dT%H:%M:%S.%f')
+            data['middate'] = calculate_obs_midpoint(hdr)
+            
+            # Look up MPC site code
+            lco_site_code = f"{hdr['SITEID']}-{hdr['ENCID']}-{hdr['TELID']}".upper()
+            mpc_site_code = valid_site_codes.get(lco_site_code, '')
+            
             if {'NAXIS1','NAXIS2'}.issubset(hdr.keys()):
-                maxvals = (hdul['sci'].header['NAXIS1'], hdul['sci'].header['NAXIS2'])
+                maxvals = (hdr['NAXIS1'], hdr['NAXIS2'])
             else:
                 maxvals = (xmax, ymax)
             if i != 0:
@@ -326,114 +370,3 @@ def output_coords(segments):
     headers = ['x', 'y', 'flux', 'background', 'ra','dec','file', 'date' ]
     print(tabulate(segments, headers=headers))
     return
-
-def format_psv_header(self):
-
-    tbl_hdr = ""
-    rms_available = False
-    if self.err_obs_ra and self.err_obs_dec and self.err_obs_mag:
-        rms_available = True
-        rms_tbl_fmt = '%-7s|%-11s|%-8s|%-4s|%-4s|%-23s|%-11s|%-11s|%-5s|%-6s|%-8s|%-5s|%-6s|%-4s|%-8s|%-6s|%-6s|%-6s|%-5s|%-s'
-        tbl_hdr = rms_tbl_fmt % ('permID ', 'provID', 'trkSub  ', 'mode', 'stn', 'obsTime', \
-            'ra', 'dec', 'rmsRA', 'rmsDec', 'astCat', 'mag', 'rmsMag', 'band', 'photCat', \
-            'photAp', 'logSNR', 'seeing', 'notes', 'remarks')
-    else:
-        tbl_fmt = '%-7s|%-11s|%-8s|%-4s|%-4s|%-23s|%-11s|%-11s|%-8s|%-5s|%-4s|%-8s|%-5s|%-s'
-        tbl_hdr = tbl_fmt % ('permID ', 'provID', 'trkSub  ', 'mode', 'stn', 'obsTime', \
-            'ra'.ljust(11), 'dec'.ljust(11), 'astCat', 'mag', 'band', 'photCat', 'notes', 'remarks')
-    return tbl_hdr
-
-def format_psv_line(self):
-    psv_line = ""
-
-    rms_available = False
-    if self.err_obs_ra and self.err_obs_dec and self.err_obs_mag:
-        rms_available = True
-        # Add RMS of Frame astrometric fit (in arcsec) to stored source
-        # standard deviations (in deg; already converted from SExtractor
-        # variances->standard deviations in get_catalog_items() & convert_value())
-        if self.frame.rms_of_fit:
-            err_obs_ra = sqrt(self.err_obs_ra**2 + ((self.frame.rms_of_fit/3600.0)**2))
-            err_obs_dec = sqrt(self.err_obs_dec**2 + ((self.frame.rms_of_fit/3600.0)**2))
-        else:
-            err_obs_ra = self.err_obs_ra
-            err_obs_dec = self.err_obs_dec
-
-    if self.body.name:
-        if len(self.body.name) > 4 and self.body.name[0:4].isdigit():
-            provisional_name = self.body.name
-            body_name = ''
-        else:
-            body_name = self.body.name
-            provisional_name = ''
-        tracklet_name = ''
-    else:
-        tracklet_name = self.body.provisional_name
-        provisional_name = ''
-        body_name = ''
-    obs_type = 'CCD'
-    remarks = ''
-
-    obsTime = self.frame.midpoint
-    obsTime = obsTime.strftime("%Y-%m-%dT%H:%M:%S")
-    frac_time = "{:.2f}Z".format(self.frame.midpoint.microsecond / 1e6)
-    obsTime = obsTime + frac_time[1:]
-    ast_catalog_code = translate_catalog_code(self.frame.astrometric_catalog, ades_code=True)
-    if (self.frame.astrometric_catalog is None or self.frame.astrometric_catalog.strip() == '')\
-        and self.astrometric_catalog is not None:
-        ast_catalog_code = translate_catalog_code(self.astrometric_catalog, ades_code=True)
-    phot_catalog_code = translate_catalog_code(self.frame.photometric_catalog, ades_code=True)
-    if (self.frame.photometric_catalog is None or self.frame.photometric_catalog.strip() == '')\
-        and self.photometric_catalog is not None:
-        phot_catalog_code = translate_catalog_code(self.photometric_catalog, ades_code=True)
-    if phot_catalog_code == '' and ast_catalog_code != '':
-        phot_catalog_code = ast_catalog_code
-
-    prec = 6
-    if self.err_obs_ra:
-        prec = self._numdp(err_obs_ra)
-    fmt_ra = "{ra:.{prec}f}".format(prec=prec, ra=self.obs_ra)
-    fmt_ra, width, dpos = psv_padding(fmt_ra, 11, 'D', 4)
-    prec = 6
-    if self.err_obs_dec:
-        prec = self._numdp(err_obs_dec)
-    fmt_dec = "{dec:.{prec}f}".format(prec=prec, dec=self.obs_dec)
-    fmt_dec, width, dpos = psv_padding(fmt_dec, 11, 'D', 4)
-    fmt_filter = " "
-    if self.obs_mag is not None:
-        fmt_mag = "{:4.1f}".format(float(self.obs_mag))
-        fmt_filter = self.frame.map_filter()
-    else:
-        fmt_mag = " "*5
-        phot_catalog_code = " "
-
-    tbl_fmt     = '%7s|%-11s|%8s|%4s|%-4s|%-23s|%11s|%11s|%8s|%-5s|%4s|%8s|%-5s|%-s'
-    rms_tbl_fmt = '%7s|%-11s|%8s|%4s|%-4s|%-23s|%11s|%11s|%5s|%6s|%8s|%-5s|%6s|%4s|%8s|%6s|%6s|%6s|%-5s|%-s'
-    if rms_available:
-        rms_ra = "{value:.{prec}f}".format(prec=self._numdp(err_obs_ra * 3600.0), value=err_obs_ra * 3600.0)
-        rms_dec = "{value:.{prec}f}".format(prec=self._numdp(err_obs_dec * 3600.0), value=err_obs_dec * 3600.0)
-        if self.obs_mag is not None:
-            rms_mag = "{value:.{prec}f}".format(prec=self._numdp(self.err_obs_mag), value=self.err_obs_mag)
-            rms_mag, width, dpos = psv_padding(rms_mag, 6, 'D', 2)
-        else:
-            rms_mag = " "
-
-        phot_ap = " "*6
-        if self.aperture_size:
-            phot_ap = "{:6.2f}".format(self.aperture_size)
-        log_snr = " "*6
-        if self.snr and self.snr > 0:
-            log_snr = "{:6.4f}".format(log10(self.snr))
-        fwhm = " "*6
-        if self.frame.fwhm:
-            fwhm = "{:6.4f}".format(self.frame.fwhm)
-
-        psv_line = rms_tbl_fmt % (body_name, provisional_name, tracklet_name, obs_type, self.frame.sitecode, \
-            obsTime, fmt_ra, fmt_dec, rms_ra, rms_dec,\
-            ast_catalog_code, fmt_mag, rms_mag, fmt_filter, \
-            phot_catalog_code, phot_ap, log_snr, fwhm, self.flags, remarks)
-    else:
-        psv_line = tbl_fmt % (body_name, provisional_name, tracklet_name, obs_type, self.frame.sitecode, \
-            obsTime, fmt_ra, fmt_dec, ast_catalog_code,\
-            fmt_mag, fmt_filter, phot_catalog_code, self.flags, remarks)
-    return psv_line
